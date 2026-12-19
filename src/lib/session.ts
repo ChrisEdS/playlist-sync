@@ -1,7 +1,11 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import fs from "fs";
+import path from "path";
 import { cookies } from "next/headers";
 import { isAppPinDisabled } from "./auth-mode";
 import { env } from "./env";
+import { ensureDir, getDataDir } from "./paths";
+import { cookieSecure, isDesktopApp } from "./runtime";
 
 const COOKIE_NAME = "ms_session";
 const OAUTH_COOKIE = "ms_oauth";
@@ -41,7 +45,7 @@ export async function setSessionCookie() {
   const jar = await cookies();
   jar.set(COOKIE_NAME, sign("ok"), {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: cookieSecure(),
     sameSite: "lax",
     path: "/",
     maxAge: MAX_AGE,
@@ -59,11 +63,37 @@ export type OAuthState = {
   codeVerifier?: string;
 };
 
+function oauthStatePath(): string {
+  return path.join(ensureDir(getDataDir()), "oauth-state.json");
+}
+
+function writeDesktopOAuthState(data: OAuthState) {
+  fs.writeFileSync(
+    oauthStatePath(),
+    JSON.stringify({ ...data, expiresAt: Date.now() + 600_000 }),
+    "utf8",
+  );
+}
+
+function takeDesktopOAuthState(): OAuthState | null {
+  const file = oauthStatePath();
+  try {
+    const raw = fs.readFileSync(file, "utf8");
+    fs.unlinkSync(file);
+    const parsed = JSON.parse(raw) as OAuthState & { expiresAt?: number };
+    if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
+    return { provider: parsed.provider, state: parsed.state, codeVerifier: parsed.codeVerifier };
+  } catch {
+    return null;
+  }
+}
+
 export async function setOAuthState(data: OAuthState) {
+  if (isDesktopApp()) writeDesktopOAuthState(data);
   const jar = await cookies();
   jar.set(OAUTH_COOKIE, sign(JSON.stringify(data)), {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: cookieSecure(),
     sameSite: "lax",
     path: "/",
     maxAge: 600,
@@ -74,14 +104,18 @@ export async function consumeOAuthState(): Promise<OAuthState | null> {
   const jar = await cookies();
   const raw = jar.get(OAUTH_COOKIE)?.value;
   jar.delete(OAUTH_COOKIE);
-  if (!raw) return null;
-  const value = verify(raw);
-  if (!value) return null;
-  try {
-    return JSON.parse(value) as OAuthState;
-  } catch {
-    return null;
+  if (raw) {
+    const value = verify(raw);
+    if (value) {
+      try {
+        return JSON.parse(value) as OAuthState;
+      } catch {
+        // fall through to desktop file
+      }
+    }
   }
+  if (isDesktopApp()) return takeDesktopOAuthState();
+  return null;
 }
 
 export function verifyPin(pin: string): boolean {

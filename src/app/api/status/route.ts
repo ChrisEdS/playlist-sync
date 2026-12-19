@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { desc, eq, inArray } from "drizzle-orm";
-import { waitUntil } from "@vercel/functions";
 import { requireAuth } from "@/lib/api";
 import { isAppPinDisabled } from "@/lib/auth-mode";
 import { getDb, schema } from "@/lib/db";
 import { credentialsStatus } from "@/lib/providers/credentials";
 import { connectionStatus } from "@/lib/providers/tokens";
+import { isDesktopApp, keepAlive } from "@/lib/runtime";
 import { kickQueue, recoverStaleJobs } from "@/lib/sync/queue";
 
 export async function GET() {
@@ -54,6 +54,7 @@ export async function GET() {
       tidalConnected: Boolean(connections.tidal.connected),
       hasPairs: pairs.length > 0,
       pinDisabled: isAppPinDisabled(),
+      desktop: isDesktopApp(),
       ready: spotify1Ready && (tidalReady || spotify2Connected),
     };
 
@@ -84,7 +85,7 @@ export async function GET() {
     // Serverless drains die between invocations — keep the queue moving when the
     // dashboard is open and nothing is actively running.
     if (queuedCount > 0 && runningCount === 0) {
-      waitUntil(kickQueue());
+      keepAlive(kickQueue());
     }
 
     return NextResponse.json({

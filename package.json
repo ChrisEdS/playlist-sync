@@ -1,7 +1,10 @@
 {
   "name": "playlist-sync",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
+  "description": "Single-user Spotify and Tidal playlist sync",
+  "author": "Christian Scherm",
+  "main": "desktop/main.cjs",
   "funding": "https://github.com/sponsors/ChrisEdS",
   "scripts": {
     "dev": "next dev",
@@ -10,7 +13,9 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "desktop": "electron .",
+    "desktop:pack": "node desktop/pack.cjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -30,9 +35,79 @@
     "@vercel/config": "^0.12.0",
     "dotenv": "^18.0.7",
     "drizzle-kit": "^0.31.11",
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12",
     "eslint": "^9",
     "eslint-config-next": "16.4.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "build": {
+    "appId": "com.chriseds.playlist-sync",
+    "productName": "Playlist Sync",
+    "copyright": "Copyright © 2026 Christian Scherm",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "files": [
+      "desktop/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone",
+        "filter": [
+          "**/*",
+          "!.next/**/*",
+          "!node_modules/**/*"
+        ]
+      },
+      {
+        "from": ".next/standalone/node_modules",
+        "to": "standalone/node_modules"
+      },
+      {
+        "from": ".next/standalone/.next",
+        "to": "standalone/.next"
+      },
+      {
+        "from": "drizzle",
+        "to": "drizzle"
+      },
+      {
+        "from": "desktop/icon.png",
+        "to": "icon.png"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "icon": "desktop/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "icon": "desktop/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

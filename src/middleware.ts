@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 const COOKIE_NAME = "ms_session";
 const PUBLIC_EXACT = new Set([
   "/login",
+  "/oauth-done",
   "/api/auth/pin",
   "/api/cron/sync",
   "/api/auth/spotify/callback",
@@ -40,13 +41,29 @@ function timingSafeEqual(a: string, b: string): boolean {
   return out === 0;
 }
 
-function pinDisabled(): boolean {
-  const flag = (process.env.DISABLE_APP_PIN || "").toLowerCase();
+function envFlag(name: string): boolean {
+  const flag = (process.env[name] || "").toLowerCase();
   return flag === "1" || flag === "true" || flag === "yes";
+}
+
+function pinDisabled(): boolean {
+  return envFlag("DESKTOP_APP") || envFlag("DISABLE_APP_PIN");
 }
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  const desktop = envFlag("DESKTOP_APP");
+  if (
+    desktop &&
+    pathname === "/settings" &&
+    (req.nextUrl.searchParams.has("connected") || req.nextUrl.searchParams.has("error"))
+  ) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/oauth-done";
+    return NextResponse.redirect(url);
+  }
+
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||

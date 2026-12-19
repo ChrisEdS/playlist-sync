@@ -1,4 +1,4 @@
-import { getAppUrl } from "../env";
+import { getSpotifyRedirectUri } from "../env";
 import { randomToken } from "../crypto";
 import { findBestMatch } from "../matching";
 import { asDurationMs, type NormalizedPlaylist, type NormalizedTrack, type SpotifyAccountSlot, type TokenBundle } from "./types";
@@ -30,7 +30,7 @@ export async function spotifyAuthUrl(state: string, showDialog = false): Promise
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: "code",
-    redirect_uri: `${getAppUrl()}/api/auth/spotify/callback`,
+    redirect_uri: getSpotifyRedirectUri(),
     scope: SCOPES,
     state,
     show_dialog: showDialog ? "true" : "false",
@@ -43,7 +43,7 @@ export async function exchangeSpotifyCode(code: string): Promise<TokenBundle> {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
-    redirect_uri: `${getAppUrl()}/api/auth/spotify/callback`,
+    redirect_uri: getSpotifyRedirectUri(),
   });
   const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
   const res = await fetch(`${AUTH}/api/token`, {

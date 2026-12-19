@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { getAppUrl } from "../env";
+import { getTidalRedirectUri } from "../env";
 import { randomToken } from "../crypto";
 import { findBestMatch } from "../matching";
 import { asDurationMs, type NormalizedPlaylist, type NormalizedTrack, type TokenBundle } from "./types";
@@ -43,7 +43,7 @@ export async function createTidalAuth(): Promise<{
   const params = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: `${getAppUrl()}/api/auth/tidal/callback`,
+    redirect_uri: getTidalRedirectUri(),
     scope: SCOPES,
     state,
     code_challenge_method: "S256",
@@ -58,7 +58,7 @@ export async function exchangeTidalCode(code: string, codeVerifier: string): Pro
     grant_type: "authorization_code",
     client_id: clientId,
     code,
-    redirect_uri: `${getAppUrl()}/api/auth/tidal/callback`,
+    redirect_uri: getTidalRedirectUri(),
     code_verifier: codeVerifier,
   });
   if (clientSecret) {

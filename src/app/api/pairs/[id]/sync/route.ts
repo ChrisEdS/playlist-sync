@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { waitUntil } from "@vercel/functions";
 import { requireAuth, jsonError } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
+import { keepAlive } from "@/lib/runtime";
 import { enqueuePairSync, kickQueue } from "@/lib/sync/queue";
 
 export const maxDuration = 300;
@@ -29,7 +29,7 @@ export async function POST(req: Request, { params }: Params) {
     forceMirror ? "Eingereiht (Mirror erzwungen)…" : "Eingereiht…",
     { forceMirror },
   );
-  waitUntil(kickQueue());
+  keepAlive(kickQueue());
 
   return NextResponse.json({ job });
 }

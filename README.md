@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/ChrisEdS/playlist-sync)](https://github.com/ChrisEdS/playlist-sync/releases)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-pink?logo=github)](https://github.com/sponsors/ChrisEdS)
 
-Single-user playlist sync for **Spotify ↔ Tidal** and, optionally, **Spotify 1 ↔ Spotify 2**. Self-host it on **Vercel** + **Neon**. The interface is German.
+Single-user playlist sync for **Spotify ↔ Tidal** and, optionally, **Spotify 1 ↔ Spotify 2**. Run it as a **desktop app** on macOS or Windows, or self-host the web app on **Vercel** + **Neon**. The interface is German.
 
 One deploy is one operator. This is not a multi-tenant service, and it is not affiliated with Spotify, Tidal, or FreeYourMusic.
 
@@ -29,7 +29,7 @@ Around that:
 - Preview a run before it writes, then watch a live progress bar
 - Rematch tracks the catalog search could not place, into the current destination
 - One sync at a time, with a short pause between pairs and a longer pause after a rate limit (`429`)
-- Optional daily run at **04:00 UTC** for pairs that have **Täglicher Cron** turned on
+- Optional daily run at **04:00 UTC** for pairs that have **Täglicher Cron** turned on (Vercel Cron, or the desktop app while it is running)
 - Export a pair as M3U8 or CSV
 - Store Spotify and Tidal client credentials in **Einstellungen** (encrypted in the database), or fall back to environment variables
 - Optional second Spotify account on the same Spotify developer app
@@ -82,6 +82,34 @@ Then, in the app:
 2. Connect Spotify. For a second Spotify account, connect again and pick the other user. Connect Tidal if you use it.
 3. **+ Playlist paaren** — pick the source, link or create the destination, and choose **Quelle → Ziel** or **Mirror**.
 4. Open the pair, run **Vorschau**, then start the sync.
+
+## Desktop app (macOS and Windows)
+
+The same app runs locally in a window. Data and encryption keys live in the OS user folder (not Neon). There is no app PIN. OAuth opens in your system browser.
+
+1. Download the macOS `.dmg` or Windows installer from [Releases](https://github.com/ChrisEdS/playlist-sync/releases).
+2. Create your own Spotify and Tidal developer apps. Register these redirect URIs **exactly**:
+   - Spotify: `http://127.0.0.1:3847/api/auth/spotify/callback`
+   - Tidal: `http://localhost:3847/api/auth/tidal/callback`
+3. In **Einstellungen**, paste the client id (and Spotify secret), save, then connect. Connecting opens the browser; after you approve, you can close that tab.
+4. Pair playlists as in the web app. Enable **Täglicher Cron** on pairs you want at 04:00 UTC. The desktop app (or its menu-bar / tray icon) must be running for that job. A missed run is picked up the next time the app starts.
+
+The first public builds are **unsigned**. macOS Gatekeeper and Windows SmartScreen will warn; that is expected until Apple and Windows certificates are added.
+
+From this repo:
+
+```bash
+npm install
+npm run desktop          # development window
+npm run desktop:pack     # installer for the current OS
+```
+
+| | Desktop | Vercel |
+| --- | --- | --- |
+| Database | PGlite in the user data folder | Neon |
+| Daily sync | Local 04:00 UTC while the app is open | Vercel Cron |
+| Redirect URIs | Loopback on port **3847** | Your public `APP_URL` |
+| PIN | Off | Optional |
 
 ## Deploy on Vercel
 
@@ -140,6 +168,8 @@ The same links are in **Einstellungen**.
 
 Paste the client id and secret in **Einstellungen**, save, then connect. Connecting Spotify a second time and choosing the other account registers Spotify 2.
 
+Desktop builds use the loopback URIs in the [Desktop app](#desktop-app-macos-and-windows) section instead of `{APP_URL}`. You can register both the production URL and the loopback URI on the same developer app.
+
 ## Sponsor
 
 If Playlist Sync is useful, you can support it:
@@ -156,7 +186,8 @@ src/lib/db         Drizzle schema
 src/lib/providers  Spotify and Tidal clients, encrypted credentials
 src/lib/matching   ISRC match, then title / artist / duration
 src/lib/sync       Engine, queue, and modes
-vercel.ts          Daily cron
+vercel.ts          Daily cron (web)
+desktop/           Electron shell for macOS and Windows
 ```
 
 Useful scripts:
@@ -167,6 +198,8 @@ Useful scripts:
 | `npm run build` | Production build |
 | `npm run db:push` | Push the Drizzle schema (required once for Neon) |
 | `npm run db:studio` | Open Drizzle Studio |
+| `npm run desktop` | Desktop window (dev) |
+| `npm run desktop:pack` | macOS `.dmg` or Windows installer |
 
 ## Security
 

@@ -47,7 +47,19 @@ type CredsPayload = {
   credentials: { spotify: CredStatus; tidal: CredStatus };
   redirectUris: { spotify: string; tidal: string };
   dashboards: { spotify: string; tidal: string };
+  desktop?: boolean;
 };
+
+declare global {
+  interface Window {
+    playlistSyncDesktop?: {
+      isDesktop: boolean;
+      getOpenAtLogin: () => Promise<boolean>;
+      setOpenAtLogin: (value: boolean) => Promise<boolean>;
+      runDailyNow: () => Promise<boolean>;
+    };
+  }
+}
 
 function SettingsInner() {
   const { data, refresh } = useStatus(5000);
@@ -80,7 +92,15 @@ function SettingsInner() {
   }, [params, refresh, loadCreds]);
 
   const pinDisabled = Boolean(data?.setup?.pinDisabled);
+  const desktop = Boolean(data?.setup?.desktop || creds?.desktop);
   const reconnectHint = notice ? errorSuggestsReconnect(notice) : null;
+  const [openAtLogin, setOpenAtLogin] = useState(false);
+
+  useEffect(() => {
+    const api = window.playlistSyncDesktop;
+    if (!api) return;
+    api.getOpenAtLogin().then(setOpenAtLogin).catch(() => undefined);
+  }, []);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -99,7 +119,7 @@ function SettingsInner() {
         </h1>
         <p className="mt-2 text-[var(--muted)]">
           Zuerst Developer-App-Keys eintragen, dann Spotify und Tidal verbinden. Secrets werden
-          verschlüsselt in Neon gespeichert.
+          verschlüsselt {desktop ? "lokal auf diesem Rechner" : "in der Datenbank"} gespeichert.
         </p>
 
         {notice ? (
@@ -247,20 +267,58 @@ function SettingsInner() {
 
         <div className="mt-10 rounded-3xl border border-[var(--border)] bg-[var(--bg-panel)] p-5">
           <h2 className="font-semibold">Sync-Zeitplan</h2>
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Cron: <code className="text-[var(--accent)]">/api/cron/sync</code> täglich 04:00 UTC
-            (Hobby). Jederzeit „Sync now“ vom Dashboard.
-          </p>
-          {pinDisabled ? (
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              App-PIN ist aus (<code className="text-[var(--accent)]">DISABLE_APP_PIN</code>) —
-              Zugang über Vercel Authentication.
-            </p>
+          {desktop ? (
+            <>
+              <p className="mt-2 text-sm text-[var(--muted)]">
+                Paare mit <strong className="text-white font-medium">Täglicher Cron</strong> laufen
+                jeden Tag um 04:00 UTC, solange Playlist Sync (auch nur im Menüleisten-Icon)
+                geöffnet ist. Nach einem ausgeschalteten Rechner holt der nächste Start einen
+                verpassten Lauf nach.
+              </p>
+              <label className="mt-4 flex items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={openAtLogin}
+                  onChange={async (e) => {
+                    const next = e.target.checked;
+                    const api = window.playlistSyncDesktop;
+                    if (api) {
+                      await api.setOpenAtLogin(next);
+                      setOpenAtLogin(await api.getOpenAtLogin());
+                    } else {
+                      setOpenAtLogin(next);
+                    }
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                Beim Anmelden am Computer starten
+              </label>
+              <button
+                type="button"
+                onClick={() => window.playlistSyncDesktop?.runDailyNow()}
+                className="mt-4 rounded-xl border border-[var(--border)] px-4 py-2 text-sm hover:border-white"
+              >
+                Täglichen Lauf jetzt starten
+              </button>
+            </>
           ) : (
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              Optional: mit Vercel Deployment Protection{" "}
-              <code className="text-[var(--accent)]">DISABLE_APP_PIN=1</code> setzen.
-            </p>
+            <>
+              <p className="mt-2 text-sm text-[var(--muted)]">
+                Cron: <code className="text-[var(--accent)]">/api/cron/sync</code> täglich 04:00 UTC
+                (Hobby). Jederzeit „Sync now“ vom Dashboard.
+              </p>
+              {pinDisabled ? (
+                <p className="mt-3 text-xs text-[var(--muted)]">
+                  App-PIN ist aus (<code className="text-[var(--accent)]">DISABLE_APP_PIN</code>) —
+                  Zugang über Vercel Authentication.
+                </p>
+              ) : (
+                <p className="mt-3 text-xs text-[var(--muted)]">
+                  Optional: mit Vercel Deployment Protection{" "}
+                  <code className="text-[var(--accent)]">DISABLE_APP_PIN=1</code> setzen.
+                </p>
+              )}
+            </>
           )}
         </div>
 
@@ -442,7 +500,12 @@ function ProviderSetup({
             >
               Developer App
             </a>{" "}
-            als Redirect URI eintragen.
+            als Redirect URI eintragen
+            {service === "spotify" && effectiveRedirect.includes("127.0.0.1")
+              ? " (Spotify: 127.0.0.1, nicht localhost)."
+              : service === "tidal" && /localhost/.test(effectiveRedirect)
+                ? " (Tidal: exakt localhost, nicht 127.0.0.1)."
+                : "."}
           </p>
         </div>
 

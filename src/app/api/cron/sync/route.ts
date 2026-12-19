@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { waitUntil } from "@vercel/functions";
 import { env } from "@/lib/env";
+import { keepAlive } from "@/lib/runtime";
 import { enqueueEnabledPairs, kickQueue } from "@/lib/sync/queue";
 
 export const maxDuration = 300;
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
   }
 
   const jobs = await enqueueEnabledPairs("Cron sync…");
-  waitUntil(kickQueue());
+  keepAlive(kickQueue());
 
   return NextResponse.json({ ok: true, queued: jobs.length, jobIds: jobs.map((job) => job.id) });
 }

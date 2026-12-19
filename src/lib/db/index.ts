@@ -1,10 +1,9 @@
-import fs from "fs";
-import path from "path";
 import { neon } from "@neondatabase/serverless";
 import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { PGlite } from "@electric-sql/pglite";
+import { ensureDir, getMigrationsDir, getPgliteDir } from "../paths";
 import * as schema from "./schema";
 
 type AppDb =
@@ -15,12 +14,11 @@ let _db: AppDb | null = null;
 let _init: Promise<AppDb> | null = null;
 
 async function initPglite(): Promise<AppDb> {
-  const dataDir = path.join(process.cwd(), "data", "pglite");
-  fs.mkdirSync(dataDir, { recursive: true });
+  const dataDir = ensureDir(getPgliteDir());
   const client = new PGlite(dataDir);
   await client.waitReady;
   const db = drizzlePglite(client, { schema });
-  await migrate(db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
+  await migrate(db, { migrationsFolder: getMigrationsDir() });
   return db;
 }
 

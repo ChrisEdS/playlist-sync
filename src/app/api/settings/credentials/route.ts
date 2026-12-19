@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth, jsonError } from "@/lib/api";
-import { getAppUrl } from "@/lib/env";
+import { getAppUrl, getSpotifyRedirectUri, getTidalRedirectUri } from "@/lib/env";
+import { isDesktopApp } from "@/lib/runtime";
 import {
   credentialsStatus,
   saveProviderCredentials,
@@ -21,9 +22,11 @@ export async function GET() {
   return NextResponse.json({
     credentials: status,
     redirectUris: {
-      spotify: `${appUrl}/api/auth/spotify/callback`,
-      tidal: `${appUrl}/api/auth/tidal/callback`,
+      spotify: getSpotifyRedirectUri(),
+      tidal: getTidalRedirectUri(),
     },
+    desktop: isDesktopApp(),
+    appUrl,
     dashboards: {
       spotify: "https://developer.spotify.com/dashboard",
       tidal: "https://developer.tidal.com/dashboard",

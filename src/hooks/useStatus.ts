@@ -21,6 +21,7 @@ export type StatusPayload = {
     tidalConnected: boolean;
     hasPairs: boolean;
     pinDisabled: boolean;
+    desktop?: boolean;
     ready: boolean;
   };
   pairs: Array<{
