@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   release:
     types: [published]
-  push:
-    tags:
-      - "v*"
+
+permissions:
+  contents: write
 
 jobs:
   pack:
@@ -16,8 +16,10 @@ jobs:
         include:
           - os: macos-latest
             args: --mac
+            artifacts: dist-desktop/*.dmg
           - os: windows-latest
             args: --win --x64
+            artifacts: dist-desktop/*.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,17 +35,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: playlist-sync-${{ matrix.os }}
-          path: |
-            dist-desktop/*.dmg
-            dist-desktop/*.exe
-            dist-desktop/*.zip
+          path: ${{ matrix.artifacts }}
       - name: Attach to GitHub Release
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist-desktop/*.dmg
-            dist-desktop/*.exe
-            dist-desktop/*.zip
+          files: ${{ matrix.artifacts }}
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
