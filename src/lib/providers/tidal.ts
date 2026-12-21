@@ -4,6 +4,7 @@ import { randomToken } from "../crypto";
 import { findBestMatch } from "../matching";
 import { asDurationMs, type NormalizedPlaylist, type NormalizedTrack, type TokenBundle } from "./types";
 import { getProviderCredentials } from "./credentials";
+import { fetchHonoringRateLimit } from "./rate-limit";
 import { getDecryptedTokens, saveTokens } from "./tokens";
 
 const AUTH = "https://login.tidal.com/authorize";
@@ -137,24 +138,43 @@ export async function getTidalAccessToken(): Promise<string> {
   return refreshed.accessToken;
 }
 
-async function tidalFetchRaw<T>(path: string, accessToken?: string): Promise<T> {
+async function tidalCountry(): Promise<string> {
+  return (await getDecryptedTokens("tidal"))?.countryCode || process.env.TIDAL_COUNTRY || "DE";
+}
+
+async function tidalRequest(
+  path: string,
+  init: RequestInit & { accessToken?: string } = {},
+): Promise<Response> {
+  const { accessToken, headers: extraHeaders, ...rest } = init;
   const token = accessToken || (await getTidalAccessToken());
-  const country =
-    (await getDecryptedTokens("tidal"))?.countryCode ||
-    process.env.TIDAL_COUNTRY ||
-    "DE";
+  const country = await tidalCountry();
   const sep = path.includes("?") ? "&" : "?";
   const url = path.startsWith("http") ? path : `${API}${path}${sep}countryCode=${country}`;
-  const res = await fetch(url, {
+  return fetchHonoringRateLimit("tidal", url, {
+    ...rest,
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.api+json",
       "Content-Type": "application/vnd.api+json",
+      ...extraHeaders,
     },
   });
+}
+
+async function tidalFetchRaw<T>(path: string, accessToken?: string): Promise<T> {
+  const res = await tidalRequest(path, { accessToken });
   if (!res.ok) throw new Error(`Tidal API ${path}: ${res.status} ${await res.text()}`);
   if (res.status === 204) return {} as T;
   return res.json() as Promise<T>;
+}
+
+async function tidalSend(path: string, method: string, body?: unknown): Promise<void> {
+  const res = await tidalRequest(path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Tidal API ${path}: ${res.status} ${await res.text()}`);
 }
 
 type JsonApiList<T> = {
@@ -193,6 +213,28 @@ function includedName(included: Array<Record<string, unknown>> | undefined, id: 
   const item = included?.find((i) => i.id === id);
   const attrs = item?.attributes as { name?: string } | undefined;
   return attrs?.name;
+}
+
+function trackFromResource(
+  t: TrackResource,
+  included?: Array<Record<string, unknown>>,
+): NormalizedTrack | null {
+  if (!t?.id) return null;
+  const artistIds = t.relationships?.artists?.data?.map((a: { id: string }) => a.id) || [];
+  const artistsFromRel = artistIds
+    .map((id: string) => includedName(included, id))
+    .filter(Boolean) as string[];
+  const attrArtists = t.attributes?.artists
+    ?.map((a: { name?: string }) => a.name)
+    .filter(Boolean) as string[] | undefined;
+  return {
+    id: t.id,
+    isrc: t.attributes?.isrc,
+    title: t.attributes?.title || "Unknown",
+    artists: artistsFromRel.length ? artistsFromRel : attrArtists || [],
+    durationMs: asDurationMs((Number(t.attributes?.duration) || 0) * 1000),
+    album: t.attributes?.album?.title,
+  };
 }
 
 function normalizePlaylist(p: PlaylistResource): NormalizedPlaylist | null {
@@ -362,16 +404,8 @@ export async function getTidalPlaylistTracks(playlistId: string): Promise<Normal
 }
 
 export async function createTidalPlaylist(name: string): Promise<NormalizedPlaylist> {
-  const token = await getTidalAccessToken();
-  const country =
-    (await getDecryptedTokens("tidal"))?.countryCode || process.env.TIDAL_COUNTRY || "DE";
-  const res = await fetch(`${API}/playlists?countryCode=${country}`, {
+  const res = await tidalRequest("/playlists", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.api+json",
-      "Content-Type": "application/vnd.api+json",
-    },
     body: JSON.stringify({
       data: {
         type: "playlists",
@@ -395,51 +429,21 @@ export async function createTidalPlaylist(name: string): Promise<NormalizedPlayl
 
 export async function addTracksToTidalPlaylist(playlistId: string, trackIds: string[]) {
   if (!trackIds.length) return;
-  const token = await getTidalAccessToken();
-  const country =
-    (await getDecryptedTokens("tidal"))?.countryCode || process.env.TIDAL_COUNTRY || "DE";
   for (let i = 0; i < trackIds.length; i += 20) {
     const chunk = trackIds.slice(i, i + 20);
-    const res = await fetch(
-      `${API}/playlists/${playlistId}/relationships/items?countryCode=${country}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.api+json",
-          "Content-Type": "application/vnd.api+json",
-        },
-        body: JSON.stringify({
-          data: chunk.map((id) => ({ type: "tracks", id })),
-        }),
-      },
-    );
-    if (!res.ok) throw new Error(`Tidal add tracks failed: ${await res.text()}`);
+    await tidalSend(`/playlists/${playlistId}/relationships/items`, "POST", {
+      data: chunk.map((id) => ({ type: "tracks", id })),
+    });
   }
 }
 
 export async function removeTracksFromTidalPlaylist(playlistId: string, trackIds: string[]) {
   if (!trackIds.length) return;
-  const token = await getTidalAccessToken();
-  const country =
-    (await getDecryptedTokens("tidal"))?.countryCode || process.env.TIDAL_COUNTRY || "DE";
   for (let i = 0; i < trackIds.length; i += 20) {
     const chunk = trackIds.slice(i, i + 20);
-    const res = await fetch(
-      `${API}/playlists/${playlistId}/relationships/items?countryCode=${country}`,
-      {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.api+json",
-          "Content-Type": "application/vnd.api+json",
-        },
-        body: JSON.stringify({
-          data: chunk.map((id) => ({ type: "tracks", id })),
-        }),
-      },
-    );
-    if (!res.ok) throw new Error(`Tidal remove tracks failed: ${await res.text()}`);
+    await tidalSend(`/playlists/${playlistId}/relationships/items`, "DELETE", {
+      data: chunk.map((id) => ({ type: "tracks", id })),
+    });
   }
 }
 
@@ -482,20 +486,99 @@ async function searchTidalTrackCandidates(query: string): Promise<NormalizedTrac
   return mapSearchTracks(data, query);
 }
 
-export async function searchTidalTrack(track: NormalizedTrack): Promise<NormalizedTrack | null> {
-  const query = track.isrc || `${track.title} ${track.artists[0] || ""}`.trim();
-  const candidates = await searchTidalTrackCandidates(query);
-  const match = findBestMatch(track, candidates);
-  if (match) return match;
+const ISRC_BATCH = 20;
 
-  // Fallback: If query was ISRC and yielded no match, try searching by title + artist
+function collectTracksByIsrc(
+  page: JsonApiList<TrackResource>,
+  out: Map<string, NormalizedTrack[]>,
+) {
+  const resources = [
+    ...(page.data || []),
+    ...((page.included?.filter((item) => item.type === "tracks") as TrackResource[] | undefined) ||
+      []),
+  ];
+  for (const resource of resources) {
+    const track = trackFromResource(resource, page.included);
+    const isrc = track?.isrc?.toUpperCase();
+    if (!track || !isrc) continue;
+    const list = out.get(isrc) || [];
+    if (!list.some((existing) => existing.id === track.id)) list.push(track);
+    out.set(isrc, list);
+  }
+}
+
+async function lookupIsrcChunk(isrcs: string[]): Promise<Map<string, NormalizedTrack[]>> {
+  const found = new Map<string, NormalizedTrack[]>();
+  const filter = isrcs.map(encodeURIComponent).join(",");
+  try {
+    let path: string | null = `/tracks?filter[isrc]=${filter}&include=artists`;
+    while (path) {
+      const page = await tidalFetchRaw<JsonApiList<TrackResource>>(path);
+      collectTracksByIsrc(page, found);
+      path = page.links?.next || null;
+    }
+    return found;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes("429") || message.includes(" 401 ") || message.includes(" 503 ")) {
+      throw err;
+    }
+    for (const isrc of isrcs) {
+      try {
+        let path: string | null = `/tracks?filter[isrc]=${encodeURIComponent(isrc)}&include=artists`;
+        while (path) {
+          const page = await tidalFetchRaw<JsonApiList<TrackResource>>(path);
+          collectTracksByIsrc(page, found);
+          path = page.links?.next || null;
+        }
+      } catch (inner) {
+        const innerMessage = inner instanceof Error ? inner.message : String(inner);
+        if (
+          innerMessage.includes("429") ||
+          innerMessage.includes(" 401 ") ||
+          innerMessage.includes(" 503 ")
+        ) {
+          throw inner;
+        }
+      }
+    }
+    return found;
+  }
+}
+
+/** Catalog lookup — up to 20 ISRCs per request, not the search endpoint. */
+export async function lookupTidalTracksByIsrc(
+  isrcs: string[],
+  hints?: Map<string, NormalizedTrack>,
+): Promise<Map<string, NormalizedTrack>> {
+  const unique = [...new Set(isrcs.map((code) => code.trim().toUpperCase()).filter(Boolean))];
+  const matched = new Map<string, NormalizedTrack>();
+  for (let i = 0; i < unique.length; i += ISRC_BATCH) {
+    const chunk = unique.slice(i, i + ISRC_BATCH);
+    const found = await lookupIsrcChunk(chunk);
+    for (const isrc of chunk) {
+      const candidates = found.get(isrc) || [];
+      if (!candidates.length) continue;
+      const hint = hints?.get(isrc);
+      const pick = hint ? findBestMatch(hint, candidates) : candidates[0];
+      if (pick) matched.set(isrc, pick);
+    }
+  }
+  return matched;
+}
+
+export async function searchTidalTrack(track: NormalizedTrack): Promise<NormalizedTrack | null> {
   if (track.isrc) {
-    const plain = `${track.title} ${track.artists[0] || ""}`.trim();
-    const fallbackCandidates = await searchTidalTrackCandidates(plain);
-    return findBestMatch(track, fallbackCandidates);
+    const isrc = track.isrc.toUpperCase();
+    const catalog = await lookupTidalTracksByIsrc([isrc], new Map([[isrc, track]]));
+    const hit = catalog.get(isrc);
+    if (hit) return hit;
   }
 
-  return null;
+  const query = `${track.title} ${track.artists[0] || ""}`.trim();
+  if (!query) return null;
+  const candidates = await searchTidalTrackCandidates(query);
+  return findBestMatch(track, candidates);
 }
 
 export async function searchTidalTracksByQuery(query: string): Promise<NormalizedTrack[]> {

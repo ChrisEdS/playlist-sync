@@ -11,6 +11,7 @@ import {
 import {
   addTracksToTidalPlaylist,
   getTidalPlaylistTracks,
+  lookupTidalTracksByIsrc,
   removeTracksFromTidalPlaylist,
   searchTidalTrack,
 } from "../providers/tidal";
@@ -123,11 +124,6 @@ async function resolveIdForSide(
     ? await searchSpotifyTrack(source, side as "spotify" | "spotify_2")
     : await searchTidalTrack(source);
 
-  // Tidal search is easy to rate-limit when copying a full playlist track-by-track.
-  if (side === "tidal") {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-  }
-
   if (!found) {
     // Record negative cache hit so future cron passes don't re-search needlessly
     if (hit) {
@@ -183,6 +179,53 @@ async function resolveIdForSide(
   }
 
   return found.id;
+}
+
+const NEGATIVE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function prefetchTidalIds(
+  keys: string[],
+  sourceMap: SideMap,
+  onProgress?: (p: Partial<SyncProgress>) => Promise<void>,
+) {
+  const db = await getDb();
+  const hints = new Map<string, NormalizedTrack>();
+  const pending: Array<{ key: string; isrc: string }> = [];
+  const now = Date.now();
+
+  for (const key of keys) {
+    const source = sourceMap.get(key);
+    const isrc = source?.isrc?.trim().toUpperCase();
+    if (!source || !isrc) continue;
+    const [hit] = await db
+      .select()
+      .from(schema.trackMatches)
+      .where(eq(schema.trackMatches.canonicalKey, key))
+      .limit(1);
+    if (hit?.tidalTrackId) continue;
+    if (hit?.tidalNotFound === 1 && hit.tidalSearchedAt) {
+      const age = now - new Date(hit.tidalSearchedAt).getTime();
+      if (age < NEGATIVE_CACHE_MS) continue;
+    }
+    pending.push({ key, isrc });
+    hints.set(isrc, source);
+  }
+  if (!pending.length) return;
+
+  await onProgress?.({
+    message: `Tidal-Katalog: ${pending.length} Titel per ISRC…`,
+  });
+
+  const found = await lookupTidalTracksByIsrc(
+    pending.map((row) => row.isrc),
+    hints,
+  );
+
+  for (const row of pending) {
+    const match = found.get(row.isrc);
+    if (!match) continue;
+    await upsertMatch(row.key, match, "tidal");
+  }
 }
 
 async function toSideMap(
@@ -468,6 +511,13 @@ export async function syncPlaylistPair(
     ? "Mirror Sync…"
     : `Quelle → Ziel (${directionLabel(pair.pairType, syncMode)})…`;
   await onProgress?.(progress);
+
+  if (!isSpotifySpotify && addToSideB.length) {
+    await prefetchTidalIds(addToSideB, sideAMap, async (p) => {
+      Object.assign(progress, p);
+      await onProgress?.(progress);
+    });
+  }
 
   // 1. Resolve and add to Side A (Spotify 1)
   const sideAAddIds: string[] = [];

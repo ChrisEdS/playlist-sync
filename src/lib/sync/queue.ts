@@ -2,16 +2,17 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { runSyncJob } from "./engine";
 
-const GAP_MS = 8_000;
-const GAP_AFTER_429_MS = 30_000;
-const DRAIN_BUDGET_MS = 240_000;
-const STALE_SYNC_MS = 12 * 60_000;
-const STALE_GAP_MS = 20_000;
+const GAP_MS = 20_000;
+const GAP_AFTER_429_MS = 180_000;
+const DRAIN_BUDGET_MS = 90 * 60_000;
+const STALE_SYNC_MS = 90 * 60_000;
+const STALE_GAP_MS = 6 * 60_000;
 const RECOVER_EVERY_MS = 15_000;
 
 const g = globalThis as typeof globalThis & {
   __playlistSyncDraining?: Promise<void> | null;
   __playlistSyncRecoverAt?: number;
+  __playlistSyncJobRetries?: Map<string, number>;
 };
 
 function sleep(ms: number) {
@@ -106,7 +107,7 @@ async function holdGap(ms: number) {
     .values({
       type: "gap",
       status: "running",
-      message: "Kurze Pause vor dem nächsten Paar",
+      message: ms >= 60_000 ? "Pause wegen API-Limit…" : "Kurze Pause vor dem nächsten Paar",
       startedAt: new Date(),
     })
     .returning();
@@ -132,7 +133,22 @@ async function drain() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error("Queued sync failed", job.id, err);
-      if (message.includes("429")) nextGap = GAP_AFTER_429_MS;
+      if (!message.includes("429")) continue;
+      nextGap = GAP_AFTER_429_MS;
+      const retries = (g.__playlistSyncJobRetries ||= new Map());
+      const n = retries.get(job.id) || 0;
+      if (n >= 2) continue;
+      retries.set(job.id, n + 1);
+      const db = await getDb();
+      await db
+        .update(schema.syncJobs)
+        .set({
+          status: "queued",
+          error: null,
+          message: "API-Limit — erneuter Versuch nach Pause…",
+          startedAt: null,
+        })
+        .where(eq(schema.syncJobs.id, job.id));
     }
   }
 }
@@ -200,7 +216,7 @@ export async function enqueueEnabledPairs(message: string) {
     const err = (pair.lastError || "").toLowerCase();
     if (err.includes("429")) {
       const updated = pair.updatedAt ? new Date(pair.updatedAt).getTime() : 0;
-      if (updated && Date.now() - updated < 10 * 60_000) continue;
+      if (updated && Date.now() - updated < 20 * 60_000) continue;
     }
     const [job] = await db
       .insert(schema.syncJobs)

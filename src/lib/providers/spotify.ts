@@ -3,6 +3,7 @@ import { randomToken } from "../crypto";
 import { findBestMatch } from "../matching";
 import { asDurationMs, type NormalizedPlaylist, type NormalizedTrack, type SpotifyAccountSlot, type TokenBundle } from "./types";
 import { getProviderCredentials } from "./credentials";
+import { fetchHonoringRateLimit } from "./rate-limit";
 import { getDecryptedTokens, saveTokens } from "./tokens";
 
 export type { SpotifyAccountSlot };
@@ -125,15 +126,29 @@ export async function getSpotifyAccessToken(account: SpotifyAccountSlot = "spoti
   return refreshed.accessToken;
 }
 
+async function spotifyRequest(
+  path: string,
+  account: SpotifyAccountSlot,
+  init: RequestInit & { accessToken?: string } = {},
+): Promise<Response> {
+  const { accessToken, headers: extraHeaders, ...rest } = init;
+  const token = accessToken || (await getSpotifyAccessToken(account));
+  const url = path.startsWith("http") ? path : `${API}${path}`;
+  return fetchHonoringRateLimit("spotify", url, {
+    ...rest,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...extraHeaders,
+    },
+  });
+}
+
 async function spotifyFetch<T>(
   path: string,
   account: SpotifyAccountSlot = "spotify",
   accessToken?: string,
 ): Promise<T> {
-  const token = accessToken || (await getSpotifyAccessToken(account));
-  const res = await fetch(`${API}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await spotifyRequest(path, account, { accessToken });
   if (!res.ok) throw new Error(`Spotify API ${path}: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
 }
@@ -330,13 +345,9 @@ export async function createSpotifyPlaylist(
   account: SpotifyAccountSlot = "spotify",
 ): Promise<NormalizedPlaylist> {
   const me = await spotifyFetch<{ id: string }>("/me", account);
-  const token = await getSpotifyAccessToken(account);
-  const res = await fetch(`${API}/users/${me.id}/playlists`, {
+  const res = await spotifyRequest(`/users/${me.id}/playlists`, account, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       name,
       description: description || "Synced by Playlist Sync",
@@ -365,15 +376,11 @@ export async function addTracksToSpotifyPlaylist(
   account: SpotifyAccountSlot = "spotify",
 ) {
   if (!trackIds.length) return;
-  const token = await getSpotifyAccessToken(account);
   for (let i = 0; i < trackIds.length; i += 100) {
     const chunk = trackIds.slice(i, i + 100).map((id) => `spotify:track:${id}`);
-    const res = await fetch(`${API}/playlists/${playlistId}/tracks`, {
+    const res = await spotifyRequest(`/playlists/${playlistId}/tracks`, account, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ uris: chunk }),
     });
     if (!res.ok) throw new Error(`Spotify add tracks failed: ${await res.text()}`);
@@ -386,15 +393,11 @@ export async function removeTracksFromSpotifyPlaylist(
   account: SpotifyAccountSlot = "spotify",
 ) {
   if (!trackIds.length) return;
-  const token = await getSpotifyAccessToken(account);
   for (let i = 0; i < trackIds.length; i += 100) {
     const chunk = trackIds.slice(i, i + 100).map((id) => ({ uri: `spotify:track:${id}` }));
-    const res = await fetch(`${API}/playlists/${playlistId}/tracks`, {
+    const res = await spotifyRequest(`/playlists/${playlistId}/tracks`, account, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tracks: chunk }),
     });
     if (!res.ok) throw new Error(`Spotify remove tracks failed: ${await res.text()}`);
@@ -435,8 +438,8 @@ export async function searchSpotifyTrack(
   const match = findBestMatch(track, candidates);
   if (match) return match;
 
-  // Fallback: If structured query with isrc/prefix didn't find a match, try plain keyword search
-  if (track.isrc || q.includes("track:")) {
+  // Only spend a second search when the structured query returned nothing.
+  if (candidates.length === 0 && (track.isrc || q.includes("track:"))) {
     const plain = `${track.title} ${track.artists[0] || ""}`.trim();
     const fallbackData = await spotifyFetch<{
       tracks: {
