@@ -507,16 +507,20 @@ function collectTracksByIsrc(
   }
 }
 
+async function collectIsrcPages(startPath: string, found: Map<string, NormalizedTrack[]>) {
+  let next: string | null = startPath;
+  while (next) {
+    const page: JsonApiList<TrackResource> = await tidalFetchRaw(next);
+    collectTracksByIsrc(page, found);
+    next = page.links?.next ?? null;
+  }
+}
+
 async function lookupIsrcChunk(isrcs: string[]): Promise<Map<string, NormalizedTrack[]>> {
   const found = new Map<string, NormalizedTrack[]>();
   const filter = isrcs.map(encodeURIComponent).join(",");
   try {
-    let path: string | null = `/tracks?filter[isrc]=${filter}&include=artists`;
-    while (path) {
-      const page = await tidalFetchRaw<JsonApiList<TrackResource>>(path);
-      collectTracksByIsrc(page, found);
-      path = page.links?.next || null;
-    }
+    await collectIsrcPages(`/tracks?filter[isrc]=${filter}&include=artists`, found);
     return found;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -525,12 +529,10 @@ async function lookupIsrcChunk(isrcs: string[]): Promise<Map<string, NormalizedT
     }
     for (const isrc of isrcs) {
       try {
-        let path: string | null = `/tracks?filter[isrc]=${encodeURIComponent(isrc)}&include=artists`;
-        while (path) {
-          const page = await tidalFetchRaw<JsonApiList<TrackResource>>(path);
-          collectTracksByIsrc(page, found);
-          path = page.links?.next || null;
-        }
+        await collectIsrcPages(
+          `/tracks?filter[isrc]=${encodeURIComponent(isrc)}&include=artists`,
+          found,
+        );
       } catch (inner) {
         const innerMessage = inner instanceof Error ? inner.message : String(inner);
         if (
