@@ -7,32 +7,42 @@ const GAP_AFTER_429_MS = 30_000;
 const DRAIN_BUDGET_MS = 240_000;
 const STALE_SYNC_MS = 12 * 60_000;
 const STALE_GAP_MS = 20_000;
+const RECOVER_EVERY_MS = 15_000;
 
-let draining: Promise<void> | null = null;
+const g = globalThis as typeof globalThis & {
+  __playlistSyncDraining?: Promise<void> | null;
+  __playlistSyncRecoverAt?: number;
+};
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function recoverStaleJobs() {
+export async function recoverStaleJobs(force = false) {
+  const now = Date.now();
+  if (!force && g.__playlistSyncRecoverAt && now - g.__playlistSyncRecoverAt < RECOVER_EVERY_MS) {
+    return;
+  }
+  g.__playlistSyncRecoverAt = now;
+
   const db = await getDb();
   const running = await db
     .select()
     .from(schema.syncJobs)
     .where(eq(schema.syncJobs.status, "running"))
     .limit(50);
-  const now = Date.now();
+  const cutoff = Date.now();
 
   for (const job of running) {
     const started = job.startedAt ? new Date(job.startedAt).getTime() : 0;
     if (!started) continue;
 
-    if (job.type === "gap" && now - started > STALE_GAP_MS) {
+    if (job.type === "gap" && cutoff - started > STALE_GAP_MS) {
       await db.delete(schema.syncJobs).where(eq(schema.syncJobs.id, job.id));
       continue;
     }
 
-    if (job.type !== "gap" && now - started > STALE_SYNC_MS) {
+    if (job.type !== "gap" && cutoff - started > STALE_SYNC_MS) {
       const message = "Sync abgebrochen (Timeout). Bitte erneut starten.";
       await db
         .update(schema.syncJobs)
@@ -129,12 +139,12 @@ async function drain() {
 
 /** Continue the queue. Safe to call often: only one drain runs in this instance. */
 export function kickQueue() {
-  if (!draining) {
-    draining = drain().finally(() => {
-      draining = null;
+  if (!g.__playlistSyncDraining) {
+    g.__playlistSyncDraining = drain().finally(() => {
+      g.__playlistSyncDraining = null;
     });
   }
-  return draining;
+  return g.__playlistSyncDraining;
 }
 
 export async function enqueuePairSync(

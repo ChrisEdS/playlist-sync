@@ -1,21 +1,25 @@
 import { neon } from "@neondatabase/serverless";
 import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
-import { PGlite } from "@electric-sql/pglite";
 import { ensureDir, getMigrationsDir, getPgliteDir } from "../paths";
 import * as schema from "./schema";
 
 type AppDb =
   | ReturnType<typeof drizzleNeon<typeof schema>>
-  | ReturnType<typeof drizzlePglite<typeof schema>>;
+  | import("drizzle-orm/pglite").PgliteDatabase<typeof schema>;
 
-let _db: AppDb | null = null;
-let _init: Promise<AppDb> | null = null;
+const g = globalThis as typeof globalThis & {
+  __playlistSyncDb?: AppDb;
+  __playlistSyncDbInit?: Promise<AppDb>;
+};
 
 async function initPglite(): Promise<AppDb> {
+  const [{ PGlite }, { drizzle: drizzlePglite }, { migrate }] = await Promise.all([
+    import("@electric-sql/pglite"),
+    import("drizzle-orm/pglite"),
+    import("drizzle-orm/pglite/migrator"),
+  ]);
   const dataDir = ensureDir(getPgliteDir());
-  const client = new PGlite(dataDir);
+  const client = new PGlite({ dataDir, relaxedDurability: true });
   await client.waitReady;
   const db = drizzlePglite(client, { schema });
   await migrate(db, { migrationsFolder: getMigrationsDir() });
@@ -28,13 +32,20 @@ async function initNeon(url: string): Promise<AppDb> {
 }
 
 export async function getDb(): Promise<AppDb> {
-  if (_db) return _db;
-  if (!_init) {
+  if (g.__playlistSyncDb) return g.__playlistSyncDb;
+  if (!g.__playlistSyncDbInit) {
     const url = process.env.DATABASE_URL?.trim();
-    _init = url ? initNeon(url) : initPglite();
+    g.__playlistSyncDbInit = (url ? initNeon(url) : initPglite())
+      .then((db) => {
+        g.__playlistSyncDb = db;
+        return db;
+      })
+      .catch((err) => {
+        g.__playlistSyncDbInit = undefined;
+        throw err;
+      });
   }
-  _db = await _init;
-  return _db;
+  return g.__playlistSyncDbInit;
 }
 
 export type Database = AppDb;

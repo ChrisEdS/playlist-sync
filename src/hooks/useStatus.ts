@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError } from "@/lib/format-error";
 
 export type StatusPayload = {
@@ -68,9 +68,14 @@ export type StatusPayload = {
   };
 };
 
-export function useStatus(pollMs = 2500) {
+const IDLE_POLL_MS = 8_000;
+const ACTIVE_POLL_MS = 1_500;
+const HIDDEN_POLL_MS = 20_000;
+
+export function useStatus(pollMs = IDLE_POLL_MS) {
   const [data, setData] = useState<StatusPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dataRef = useRef<StatusPayload | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -79,7 +84,9 @@ export function useStatus(pollMs = 2500) {
         const body = await res.text();
         throw new Error(formatApiError(body, "Status konnte nicht geladen werden"));
       }
-      setData(await res.json());
+      const next = (await res.json()) as StatusPayload;
+      dataRef.current = next;
+      setData(next);
       setError(null);
     } catch (e) {
       setError(formatApiError(e, "Status konnte nicht geladen werden"));
@@ -87,9 +94,39 @@ export function useStatus(pollMs = 2500) {
   }, []);
 
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, pollMs);
-    return () => clearInterval(id);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const delayFor = () => {
+      if (typeof document !== "undefined" && document.hidden) return HIDDEN_POLL_MS;
+      const current = dataRef.current;
+      const busy =
+        (current?.queue?.running || 0) > 0 ||
+        current?.activeJob?.status === "running" ||
+        current?.pairs.some((pair) => pair.status === "syncing" || pair.status === "matching");
+      return busy ? ACTIVE_POLL_MS : pollMs;
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+      await refresh();
+      if (cancelled) return;
+      timer = setTimeout(tick, delayFor());
+    };
+
+    const onVisibility = () => {
+      if (cancelled || document.hidden) return;
+      if (timer) clearTimeout(timer);
+      void tick();
+    };
+
+    void tick();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [refresh, pollMs]);
 
   return { data, error, refresh };

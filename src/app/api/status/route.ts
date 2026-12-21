@@ -16,10 +16,53 @@ export async function GET() {
     const db = await getDb();
     await recoverStaleJobs();
 
+    const pairColumns = {
+      id: schema.playlistPairs.id,
+      name: schema.playlistPairs.name,
+      pairType: schema.playlistPairs.pairType,
+      songCount: schema.playlistPairs.songCount,
+      matchedCount: schema.playlistPairs.matchedCount,
+      unmatchedCount: schema.playlistPairs.unmatchedCount,
+      progressPercent: schema.playlistPairs.progressPercent,
+      status: schema.playlistPairs.status,
+      syncMode: schema.playlistPairs.syncMode,
+      coverImages: schema.playlistPairs.coverImages,
+      lastSyncedAt: schema.playlistPairs.lastSyncedAt,
+      lastError: schema.playlistPairs.lastError,
+      enabled: schema.playlistPairs.enabled,
+      spotifyPlaylistId: schema.playlistPairs.spotifyPlaylistId,
+      tidalPlaylistId: schema.playlistPairs.tidalPlaylistId,
+      spotify2PlaylistId: schema.playlistPairs.spotify2PlaylistId,
+      spotifyPlaylistUrl: schema.playlistPairs.spotifyPlaylistUrl,
+      tidalPlaylistUrl: schema.playlistPairs.tidalPlaylistUrl,
+      spotify2PlaylistUrl: schema.playlistPairs.spotify2PlaylistUrl,
+      heldRemovals: schema.playlistPairs.heldRemovals,
+    };
+
     const [connections, pairs, jobs, credentials] = await Promise.all([
       connectionStatus(),
-      db.select().from(schema.playlistPairs).orderBy(desc(schema.playlistPairs.createdAt)),
-      db.select().from(schema.syncJobs).orderBy(desc(schema.syncJobs.createdAt)).limit(20),
+      db
+        .select(pairColumns)
+        .from(schema.playlistPairs)
+        .orderBy(desc(schema.playlistPairs.createdAt)),
+      db
+        .select({
+          id: schema.syncJobs.id,
+          pairId: schema.syncJobs.pairId,
+          type: schema.syncJobs.type,
+          status: schema.syncJobs.status,
+          currentTrack: schema.syncJobs.currentTrack,
+          message: schema.syncJobs.message,
+          total: schema.syncJobs.total,
+          processed: schema.syncJobs.processed,
+          matched: schema.syncJobs.matched,
+          unmatched: schema.syncJobs.unmatched,
+          startedAt: schema.syncJobs.startedAt,
+          createdAt: schema.syncJobs.createdAt,
+        })
+        .from(schema.syncJobs)
+        .orderBy(desc(schema.syncJobs.createdAt))
+        .limit(20),
       credentialsStatus(),
     ]);
 

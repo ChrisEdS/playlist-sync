@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ServiceBadge } from "@/components/ServiceBadge";
@@ -41,7 +41,7 @@ export default function DashboardPage() {
     }));
   }, [pairs, sortBy]);
 
-  async function syncPair(id: string) {
+  const syncPair = useCallback(async (id: string) => {
     setSyncingMap((prev) => ({ ...prev, [id]: true }));
     try {
       await fetch(`/api/pairs/${id}/sync`, { method: "POST" });
@@ -51,7 +51,7 @@ export default function DashboardPage() {
         setSyncingMap((prev) => ({ ...prev, [id]: false }));
       }, 1000);
     }
-  }
+  }, [refresh]);
 
   async function queueAll() {
     if (queueing) return;
@@ -298,7 +298,7 @@ export default function DashboardPage() {
                     }
                     queued={Boolean(syncingMap[pair.id])}
                     hideSharedRateLimit={rateLimited > 3}
-                    onSync={() => syncPair(pair.id)}
+                    onSync={syncPair}
                   />
                 ))}
               </div>
@@ -397,7 +397,7 @@ function comparePairs(
   return a.name.localeCompare(b.name);
 }
 
-function PairRow({
+const PairRow = memo(function PairRow({
   pair,
   view,
   active,
@@ -428,7 +428,7 @@ function PairRow({
   active: boolean;
   queued: boolean;
   hideSharedRateLimit: boolean;
-  onSync: () => void;
+  onSync: (id: string) => void;
 }) {
   const spotifySpotify = pair.pairType === "spotify_spotify";
   const cover = pair.coverImages?.[0];
@@ -444,7 +444,13 @@ function PairRow({
         <Link href={`/pairs/${pair.id}`} className="block">
           {cover ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={cover} alt="" className="aspect-square w-full rounded-xl object-cover" />
+            <img
+              src={cover}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="aspect-square w-full rounded-xl object-cover"
+            />
           ) : (
             <div className="grid aspect-square w-full place-items-center rounded-xl bg-black/40 text-2xl text-[var(--muted)]">
               ♫
@@ -463,7 +469,7 @@ function PairRow({
         ) : null}
         <button
           type="button"
-          onClick={onSync}
+          onClick={() => onSync(pair.id)}
           disabled={active || queued}
           className="mt-2 rounded-lg border border-[var(--border)] py-1 text-xs disabled:opacity-40"
         >
@@ -477,7 +483,13 @@ function PairRow({
     <article className="flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-panel)] px-3 py-2.5">
       {cover ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={cover} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+        <img
+          src={cover}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-11 w-11 shrink-0 rounded-xl object-cover"
+        />
       ) : (
         <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-black/40 text-[var(--muted)]">
           ♫
@@ -543,7 +555,7 @@ function PairRow({
       </div>
       <button
         type="button"
-        onClick={onSync}
+        onClick={() => onSync(pair.id)}
         disabled={active || queued}
         className="shrink-0 rounded-xl border border-[var(--border)] px-3 py-2 text-xs disabled:opacity-40"
       >
@@ -551,4 +563,4 @@ function PairRow({
       </button>
     </article>
   );
-}
+});

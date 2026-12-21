@@ -150,16 +150,53 @@ function spawnNext() {
   });
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => {
+    if (char === "&") return "&amp;";
+    if (char === "<") return "&lt;";
+    if (char === ">") return "&gt;";
+    if (char === '"') return "&quot;";
+    return "&#39;";
+  });
+}
+
+function splashPage(message) {
+  const safe = escapeHtml(message);
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <title>Playlist Sync</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #05070a; color: #f2f4f7; font-family: system-ui, sans-serif; }
+    body { display: grid; place-items: center; }
+    .wrap { text-align: center; max-width: 28rem; padding: 2rem; }
+    .logo { width: 56px; height: 56px; border-radius: 16px; margin: 0 auto 16px;
+      background: linear-gradient(135deg, #1ed760, #00d4ff); }
+    h1 { font-size: 1.4rem; margin: 0 0 8px; }
+    p { color: #8b95a5; margin: 0; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="logo"></div>
+    <h1>Playlist Sync</h1>
+    <p>${safe}</p>
+  </div>
+</body>
+</html>`)}`;
+}
+
 async function waitForServer() {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${APP_ORIGIN}/dashboard`, { redirect: "manual" });
-      if (res.status > 0) return;
+      const res = await fetch(`${APP_ORIGIN}/api/health`, { cache: "no-store" });
+      if (res.ok) return;
     } catch {
       // still booting
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
   throw new Error("Playlist Sync server did not start in time.");
 }
@@ -212,7 +249,7 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadURL(`${APP_ORIGIN}/dashboard`);
+  mainWindow.loadURL(splashPage("Startet lokalen Server…"));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -312,7 +349,8 @@ async function runDailySync() {
 
 function maybeRunDailySync() {
   const now = new Date();
-  if (now.getUTCHours() < DAILY_HOUR_UTC) return;
+  // Only the 04:00 UTC hour — do not catch up the rest of the day on launch.
+  if (now.getUTCHours() !== DAILY_HOUR_UTC) return;
   const state = readJson(schedulePath(), {});
   if (state.lastDailyDate === utcStamp(now)) return;
   void runDailySync();
@@ -359,12 +397,18 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     registerProtocol();
-    spawnNext();
-    startLocalhostAlias();
-    await waitForServer();
     createWindow();
     createTray();
-    maybeRunDailySync();
+    spawnNext();
+    startLocalhostAlias();
+    try {
+      await waitForServer();
+      if (mainWindow) await mainWindow.loadURL(`${APP_ORIGIN}/dashboard`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (mainWindow) mainWindow.loadURL(splashPage(message));
+      else console.error(message);
+    }
     dailyTimer = setInterval(maybeRunDailySync, 60_000);
   });
 }

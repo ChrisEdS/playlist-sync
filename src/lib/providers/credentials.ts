@@ -105,10 +105,51 @@ export async function saveProviderCredentials(
 }
 
 export async function credentialsStatus() {
-  const [spotify, tidal] = await Promise.all([
-    getProviderCredentials("spotify"),
-    getProviderCredentials("tidal"),
-  ]);
+  let rows: Array<typeof schema.providerApps.$inferSelect> = [];
+  try {
+    const db = await getDb();
+    rows = await db.select().from(schema.providerApps);
+  } catch {
+    // DB unavailable — fall through to env
+  }
+  const byProvider = new Map(rows.map((row) => [row.provider, row]));
+
+  const fromRow = (provider: "spotify" | "tidal"): ProviderAppCredentials => {
+    const row = byProvider.get(provider);
+    if (row?.clientIdEnc) {
+      const clientId = decrypt(row.clientIdEnc);
+      const clientSecret = row.clientSecretEnc ? decrypt(row.clientSecretEnc) : "";
+      if (clientId) {
+        return {
+          clientId,
+          clientSecret,
+          source: "database",
+          configured: provider === "tidal" ? Boolean(clientId) : Boolean(clientId && clientSecret),
+        };
+      }
+    }
+    if (provider === "spotify") {
+      const clientId = env.spotifyClientId;
+      const clientSecret = env.spotifyClientSecret;
+      return {
+        clientId,
+        clientSecret,
+        source: clientId ? "env" : "none",
+        configured: Boolean(clientId && clientSecret),
+      };
+    }
+    const clientId = env.tidalClientId;
+    const clientSecret = env.tidalClientSecret;
+    return {
+      clientId,
+      clientSecret,
+      source: clientId ? "env" : "none",
+      configured: Boolean(clientId),
+    };
+  };
+
+  const spotify = fromRow("spotify");
+  const tidal = fromRow("tidal");
   return {
     spotify: {
       configured: spotify.configured,

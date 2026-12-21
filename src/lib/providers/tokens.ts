@@ -51,20 +51,18 @@ export async function getDecryptedTokens(provider: ServiceProvider): Promise<Tok
 }
 
 export async function connectionStatus() {
-  const [spotify, spotify2, tidal] = await Promise.all([
-    getAccount("spotify"),
-    getAccount("spotify_2"),
-    getAccount("tidal"),
-  ]);
+  const db = await getDb();
+  const rows = await db.select().from(schema.oauthAccounts);
+  const byProvider = new Map(rows.map((row) => [row.provider, row]));
+  const summary = (provider: ServiceProvider) => {
+    const account = byProvider.get(provider);
+    return account
+      ? { connected: true, displayName: account.displayName, userId: account.providerUserId }
+      : { connected: false };
+  };
   return {
-    spotify: spotify
-      ? { connected: true, displayName: spotify.displayName, userId: spotify.providerUserId }
-      : { connected: false },
-    spotify_2: spotify2
-      ? { connected: true, displayName: spotify2.displayName, userId: spotify2.providerUserId }
-      : { connected: false },
-    tidal: tidal
-      ? { connected: true, displayName: tidal.displayName, userId: tidal.providerUserId }
-      : { connected: false },
+    spotify: summary("spotify"),
+    spotify_2: summary("spotify_2"),
+    tidal: summary("tidal"),
   };
 }

@@ -4,6 +4,7 @@ const COOKIE_NAME = "ms_session";
 const PUBLIC_EXACT = new Set([
   "/login",
   "/oauth-done",
+  "/api/health",
   "/api/auth/pin",
   "/api/cron/sync",
   "/api/auth/spotify/callback",
