@@ -6,6 +6,7 @@ const {
   shell,
   ipcMain,
   nativeImage,
+  utilityProcess,
 } = require("electron");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -137,16 +138,17 @@ function spawnNext() {
     throw new Error("Standalone Next.js server is missing from the app bundle.");
   }
   const serverJs = path.join(standaloneDir, "server.js");
-  nextProcess = spawn(process.execPath, [serverJs], {
+  // utilityProcess stays out of the Dock. Spawning the app binary as Node
+  // shows a second bouncing icon named "exec".
+  nextProcess = utilityProcess.fork(serverJs, [], {
     cwd: standaloneDir,
-    env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+    env,
     stdio: "inherit",
+    serviceName: "Playlist Sync Server",
+    allowLoadingUnsignedLibraries: true,
   });
-  nextProcess.on("error", (err) => {
-    console.error("Next.js server failed to start", err);
-  });
-  nextProcess.on("exit", (code, signal) => {
-    if (!quitting) console.error("Next.js server exited", { code, signal });
+  nextProcess.on("exit", (code) => {
+    if (!quitting) console.error("Next.js server exited", { code });
   });
 }
 
@@ -426,7 +428,7 @@ app.on("before-quit", () => {
   quitting = true;
   if (dailyTimer) clearInterval(dailyTimer);
   if (localhostProxy) localhostProxy.close();
-  if (nextProcess && !nextProcess.killed) nextProcess.kill();
+  if (nextProcess) nextProcess.kill();
 });
 
 app.on("window-all-closed", () => {

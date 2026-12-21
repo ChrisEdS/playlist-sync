@@ -1,6 +1,6 @@
 {
   "name": "playlist-sync",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "description": "Single-user Spotify and Tidal playlist sync",
   "author": "Christian Scherm",
@@ -82,12 +82,13 @@
     "mac": {
       "category": "public.app-category.music",
       "icon": "desktop/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
           "arch": [
-            "x64",
-            "arm64"
+            "arm64",
+            "x64"
           ]
         }
       ],

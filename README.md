@@ -87,7 +87,10 @@ Then, in the app:
 
 The same app runs locally in a window. Data and encryption keys live in the OS user folder (not Neon). There is no app PIN. OAuth opens in your system browser.
 
-1. Download the macOS `.dmg` or Windows installer from [Releases](https://github.com/ChrisEdS/playlist-sync/releases).
+1. Download the installer from [Releases](https://github.com/ChrisEdS/playlist-sync/releases).
+   - Apple silicon Mac: `Playlist Sync-<version>-arm64.dmg`
+   - Intel Mac: `Playlist Sync-<version>-x64.dmg`
+   - Windows: `Playlist.Sync.Setup.<version>.exe`
 2. Create your own Spotify and Tidal developer apps. Register these redirect URIs **exactly**:
    - Spotify: `http://127.0.0.1:3847/api/auth/spotify/callback`
    - Tidal: `http://localhost:3847/api/auth/tidal/callback`
