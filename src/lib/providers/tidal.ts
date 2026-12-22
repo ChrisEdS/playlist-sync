@@ -569,8 +569,11 @@ export async function lookupTidalTracksByIsrc(
   return matched;
 }
 
-export async function searchTidalTrack(track: NormalizedTrack): Promise<NormalizedTrack | null> {
-  if (track.isrc) {
+export async function searchTidalTrack(
+  track: NormalizedTrack,
+  opts?: { isrcChecked?: boolean },
+): Promise<NormalizedTrack | null> {
+  if (track.isrc && !opts?.isrcChecked) {
     const isrc = track.isrc.toUpperCase();
     const catalog = await lookupTidalTracksByIsrc([isrc], new Map([[isrc, track]]));
     const hit = catalog.get(isrc);

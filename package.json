@@ -1,6 +1,6 @@
 {
   "name": "playlist-sync",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "private": true,
   "description": "Single-user Spotify and Tidal playlist sync",
   "author": "Christian Scherm",

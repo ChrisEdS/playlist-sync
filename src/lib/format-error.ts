@@ -41,8 +41,11 @@ export function formatApiError(input: unknown, fallback = "Etwas ist schiefgelau
   if (lower.includes("forbidden") || lower.includes("403")) {
     return "Zugriff verweigert — Scopes oder Account-Rechte prüfen.";
   }
+  if (lower.includes("quota_exceeded")) {
+    return "Tageskontingent der Developer-App ist aufgebraucht. Bereits kopierte Titel bleiben erhalten — den Sync später erneut starten.";
+  }
   if (lower.includes("rate limit") || lower.includes("429")) {
-    return "API-Limit erreicht (429) — Tidal/Spotify bittet um eine kurze Pause. Bitte in ein paar Minuten erneut versuchen.";
+    return "API-Limit — bereits kopierte Titel bleiben erhalten. Der Sync macht nach einer kurzen Pause weiter.";
   }
   if (
     lower.includes("invalid include path") ||

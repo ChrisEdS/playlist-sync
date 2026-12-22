@@ -1,5 +1,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { ProviderRateLimitError } from "../providers/rate-limit";
+import { isDesktopApp } from "../runtime";
 import { runSyncJob } from "./engine";
 
 const GAP_MS = 20_000;
@@ -133,11 +135,19 @@ async function drain() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error("Queued sync failed", job.id, err);
-      if (!message.includes("429")) continue;
-      nextGap = GAP_AFTER_429_MS;
+      const limit =
+        err instanceof ProviderRateLimitError
+          ? { wait: err.retryAfterMs, quota: err.quota }
+          : message.includes("429")
+            ? { wait: GAP_AFTER_429_MS, quota: message.includes("QUOTA_EXCEEDED") }
+            : null;
+      if (!limit) continue;
+      if (limit.quota && limit.wait > 3 * 60_000) continue;
+      const cap = isDesktopApp() ? 10 * 60_000 : 45_000;
+      nextGap = Math.min(Math.max(limit.wait, 5_000), cap);
       const retries = (g.__playlistSyncJobRetries ||= new Map());
       const n = retries.get(job.id) || 0;
-      if (n >= 2) continue;
+      if (n >= 200) continue;
       retries.set(job.id, n + 1);
       const db = await getDb();
       await db
@@ -214,9 +224,10 @@ export async function enqueueEnabledPairs(message: string) {
     if (pair.status === "syncing" || busyIds.has(pair.id)) continue;
     // Skip pairs that just hit the API limit — they need a cooldown.
     const err = (pair.lastError || "").toLowerCase();
-    if (err.includes("429")) {
+    if (err.includes("429") || err.includes("kontingent") || err.includes("quota")) {
       const updated = pair.updatedAt ? new Date(pair.updatedAt).getTime() : 0;
-      if (updated && Date.now() - updated < 20 * 60_000) continue;
+      const cooldown = err.includes("kontingent") || err.includes("quota") ? 6 * 60 * 60_000 : 20 * 60_000;
+      if (updated && Date.now() - updated < cooldown) continue;
     }
     const [job] = await db
       .insert(schema.syncJobs)

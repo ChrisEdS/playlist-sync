@@ -1,11 +1,32 @@
+import { isDesktopApp } from "../runtime";
+
 const INTERVAL_MS: Record<string, number> = {
   tidal: 1_200,
   spotify: 150,
 };
 
-const MAX_RETRIES = 6;
-const MAX_RETRY_AFTER_MS = 2 * 60_000;
-const GIVE_UP_PAUSE_MS = 3 * 60_000;
+/** Burst 429s with a short Retry-After stay inside the same request. */
+const MAX_INLINE_RETRIES = 4;
+const INLINE_RETRY_MAX_MS = 20_000;
+const MAX_RETRY_AFTER_MS = 60 * 60_000;
+
+export class ProviderRateLimitError extends Error {
+  readonly provider: string;
+  readonly retryAfterMs: number;
+  readonly quota: boolean;
+
+  constructor(provider: string, retryAfterMs: number, quota: boolean) {
+    super(
+      quota
+        ? `API-Limit erreicht (429 QUOTA_EXCEEDED ${provider}).`
+        : `API-Limit erreicht (429 ${provider}).`,
+    );
+    this.name = "ProviderRateLimitError";
+    this.provider = provider;
+    this.retryAfterMs = retryAfterMs;
+    this.quota = quota;
+  }
+}
 
 type Bucket = {
   tail: Promise<void>;
@@ -66,25 +87,36 @@ export function retryAfterMs(res: Response, attempt: number): number {
   return Math.min(MAX_RETRY_AFTER_MS, 20_000 * 2 ** attempt);
 }
 
-/** Fetch that serializes per provider and retries 429/503 using Retry-After. */
+function quotaExceeded(body: string): boolean {
+  return body.includes("QUOTA_EXCEEDED");
+}
+
+/**
+ * Fetch that serializes per provider.
+ * A short 429 is waited out and retried. A long Retry-After or a Spotify
+ * development quota throws ProviderRateLimitError so the sync can save the
+ * tracks it already matched and continue the same playlist later.
+ */
 export async function fetchHonoringRateLimit(
   provider: string,
   url: string,
   init: RequestInit,
 ): Promise<Response> {
-  let last: Response | null = null;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  // Desktop can sit through a normal Retry-After. Vercel functions cannot.
+  const maxInline = isDesktopApp() ? 90_000 : INLINE_RETRY_MAX_MS;
+  const maxAttempts = isDesktopApp() ? 12 : MAX_INLINE_RETRIES;
+  for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     await waitForProvider(provider);
     const res = await fetch(url, init);
     if (res.status !== 429 && res.status !== 503) return res;
     const wait = retryAfterMs(res, attempt);
+    const body = await res.text().catch(() => "");
+    const quota = quotaExceeded(body);
     pauseProvider(provider, wait);
-    last = res;
-    await res.arrayBuffer().catch(() => undefined);
-    if (attempt === MAX_RETRIES) {
-      pauseProvider(provider, GIVE_UP_PAUSE_MS);
-      break;
+    if (!quota && wait <= maxInline && attempt < maxAttempts) {
+      continue;
     }
+    throw new ProviderRateLimitError(provider, wait, quota);
   }
-  return last!;
+  throw new ProviderRateLimitError(provider, maxInline, false);
 }

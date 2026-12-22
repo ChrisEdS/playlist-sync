@@ -15,6 +15,7 @@ import {
   removeTracksFromTidalPlaylist,
   searchTidalTrack,
 } from "../providers/tidal";
+import { ProviderRateLimitError } from "../providers/rate-limit";
 import { directionLabel, isAtoB, isBtoA, isMirrorMode } from "./modes";
 
 export type SyncProgress = {
@@ -89,6 +90,7 @@ async function resolveIdForSide(
   source: NormalizedTrack,
   side: "spotify" | "spotify_2" | "tidal",
   onProgress?: (p: Partial<SyncProgress>) => Promise<void>,
+  opts?: { isrcChecked?: boolean },
 ): Promise<string | null> {
   const db = await getDb();
   const cached = await db
@@ -122,7 +124,7 @@ async function resolveIdForSide(
 
   const found = isSpotify
     ? await searchSpotifyTrack(source, side as "spotify" | "spotify_2")
-    : await searchTidalTrack(source);
+    : await searchTidalTrack(source, { isrcChecked: opts?.isrcChecked });
 
   if (!found) {
     // Record negative cache hit so future cron passes don't re-search needlessly
@@ -519,67 +521,81 @@ export async function syncPlaylistPair(
     });
   }
 
-  // 1. Resolve and add to Side A (Spotify 1)
-  const sideAAddIds: string[] = [];
-  for (const key of addToSideA) {
-    const source = sideBMap.get(key);
-    if (!source) continue;
-    const id = await resolveIdForSide(key, source, sideAAccount, async (p) => {
-      Object.assign(progress, p);
-      await onProgress?.(progress);
-    });
-    progress.processed++;
-    if (id) {
-      sideAAddIds.push(id);
-      progress.matched++;
-      progress.addedSpotify++;
-    } else {
-      progress.unmatched++;
-      progress.unmatchedTracks.push({
-        title: source.title,
-        artists: source.artists,
-        side: `${sideBName}→${sideAName}`,
-      });
+  // Resolve in order, but write every chunk so a later 429 does not drop
+  // tracks that were already matched. Spotify accepts 100, Tidal 20.
+  let writeFailed = false;
+  async function writeChunk(ids: string[], which: "a" | "b") {
+    if (!ids.length) return;
+    const batch = ids.splice(0, ids.length);
+    try {
+      if (which === "a") {
+        if (pair.spotifyPlaylistId) {
+          await addTracksToSpotifyPlaylist(pair.spotifyPlaylistId, batch, "spotify");
+        }
+      } else if (isSpotifySpotify && pair.spotify2PlaylistId) {
+        await addTracksToSpotifyPlaylist(pair.spotify2PlaylistId, batch, "spotify_2");
+      } else if (pair.tidalPlaylistId) {
+        await addTracksToTidalPlaylist(pair.tidalPlaylistId, batch);
+      }
+    } catch (err) {
+      writeFailed = true;
+      ids.unshift(...batch);
+      throw err;
     }
-    await onProgress?.(progress);
-  }
-  if (sideAAddIds.length && pair.spotifyPlaylistId) {
-    await addTracksToSpotifyPlaylist(pair.spotifyPlaylistId, sideAAddIds, "spotify");
   }
 
-  // 2. Resolve and add to Side B (Tidal or Spotify 2)
-  const sideBAddIds: string[] = [];
-  for (const key of addToSideB) {
-    const source = sideAMap.get(key);
-    if (!source) continue;
-    const id = await resolveIdForSide(key, source, sideBAccount, async (p) => {
-      Object.assign(progress, p);
-      await onProgress?.(progress);
-    });
-    progress.processed++;
-    if (id) {
-      sideBAddIds.push(id);
-      progress.matched++;
-      if (isSpotifySpotify) progress.addedSpotify++;
-      else progress.addedTidal++;
-    } else {
-      progress.unmatched++;
-      progress.unmatchedTracks.push({
-        title: source.title,
-        artists: source.artists,
-        side: `${sideAName}→${sideBName}`,
-      });
+  async function resolveAdds(keys: string[], which: "a" | "b") {
+    const pending: string[] = [];
+    const chunk = which === "b" && !isSpotifySpotify ? 20 : 100;
+    const sourceMap = which === "a" ? sideBMap : sideAMap;
+    const side = which === "a" ? sideAAccount : sideBAccount;
+    try {
+      for (const key of keys) {
+        const source = sourceMap.get(key);
+        if (!source) continue;
+        const id = await resolveIdForSide(
+          key,
+          source,
+          side,
+          async (p) => {
+            Object.assign(progress, p);
+            await onProgress?.(progress);
+          },
+          which === "b" && !isSpotifySpotify ? { isrcChecked: Boolean(source.isrc) } : undefined,
+        );
+        progress.processed++;
+        if (id) {
+          pending.push(id);
+          progress.matched++;
+          if (which === "a" || isSpotifySpotify) progress.addedSpotify++;
+          else progress.addedTidal++;
+        } else {
+          progress.unmatched++;
+          progress.unmatchedTracks.push({
+            title: source.title,
+            artists: source.artists,
+            side: which === "a" ? `${sideBName}→${sideAName}` : `${sideAName}→${sideBName}`,
+          });
+        }
+        await onProgress?.(progress);
+        if (pending.length >= chunk) await writeChunk(pending, which);
+      }
+      await writeChunk(pending, which);
+    } catch (err) {
+      if (!writeFailed && pending.length) {
+        try {
+          await writeChunk(pending, which);
+        } catch {
+          // Keep the original failure. Matched ids stay cached for the next pass.
+        }
+      }
+      writeFailed = false;
+      throw err;
     }
-    await onProgress?.(progress);
   }
 
-  if (sideBAddIds.length) {
-    if (isSpotifySpotify && pair.spotify2PlaylistId) {
-      await addTracksToSpotifyPlaylist(pair.spotify2PlaylistId, sideBAddIds, "spotify_2");
-    } else if (pair.tidalPlaylistId) {
-      await addTracksToTidalPlaylist(pair.tidalPlaylistId, sideBAddIds);
-    }
-  }
+  await resolveAdds(addToSideA, "a");
+  await resolveAdds(addToSideB, "b");
 
   // 3. Remove from Side A (Spotify 1)
   const sideARemoveIds = removeFromSideA
@@ -707,7 +723,15 @@ export async function runSyncJob(jobId: string, opts?: { forceMirror?: boolean }
       })
       .where(eq(schema.syncJobs.id, jobId));
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Sync fehlgeschlagen";
+    const limited = err instanceof ProviderRateLimitError ? err : null;
+    const resume = Boolean(limited && !(limited.quota && limited.retryAfterMs > 3 * 60_000));
+    const message = limited
+      ? resume
+        ? "API-Limit — Pause, dann geht der Sync weiter."
+        : "Tageskontingent der Developer-App ist aufgebraucht. Bereits kopierte Titel bleiben erhalten — den Sync später erneut starten."
+      : err instanceof Error
+        ? err.message
+        : "Sync fehlgeschlagen";
     await db
       .update(schema.syncJobs)
       .set({
@@ -719,7 +743,11 @@ export async function runSyncJob(jobId: string, opts?: { forceMirror?: boolean }
       .where(eq(schema.syncJobs.id, jobId));
     await db
       .update(schema.playlistPairs)
-      .set({ status: "error", lastError: message, updatedAt: new Date() })
+      .set({
+        status: resume ? "syncing" : "error",
+        lastError: resume ? null : message,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.playlistPairs.id, job.pairId));
     throw err;
   }
